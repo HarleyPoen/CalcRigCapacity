@@ -1,0 +1,267 @@
+<!--
+README (copy this into README.md if you publish on GitHub)
+=========================================================
+Rig Capacity Calculator (Hoisting + Hydraulics)
+
+A single‑file web calculator to size/select a drilling rig for running a 9‑5/8" casing (or any string) up to a target depth. Includes:
+- Hoisting calculations: buoyancy, hook loads, drawworks HP (Hook HP & Input HP), line tension vs number of lines.
+- Hydraulics: required flow rate from target annular velocity, hydraulic horsepower (HHP).
+- Rotary quick check: torque/RPM note.
+
+Formulas used (imperial base):
+- Length(ft) = Length(m) × 3.28084
+- Casing weight in air (lb) = ppf × Length(ft)
+- Buoyancy factor (BF) = (65.4 − MW_ppg) / 65.4  (steel ≈ 65.4 ppg)
+- Casing weight in mud = Weight_air × BF
+- Hook load base HL0 (lb) = W_in_mud + Block_weight
+- Hook load design HL_des (lb) = HL0 + Overpull
+- Hook HP (HP) = HL_des × Hoist_speed(ft/min) / 33000
+- Input HP (HP) = HookHP / (η_block × η_mech × η_trans)
+- Line Tension (approx) T_line (lb) = HL_des / (N_lines × η_block)
+- Annulus area (ft^2) = [π/4 × (D_h^2 − D_pipe^2)] / 144, where diameters are inches
+- Q_theoretical (gpm) = AV_target(ft/min) × Area(ft^2) × 7.48052
+- Hydraulic HP (HHP) = SPP(psi) × Q(gpm) / 1714
+
+How to use
+- Open index.html in a browser (works offline).
+- Fill inputs (defaults are for 9‑5/8" 40 ppf @ 1,272 m, MW 10.0 ppg).
+- Click Calculate. You can export a JSON snapshot from the footer.
+
+Notes
+- This is an engineering aide, not a substitute for OEM specs or a full T&D model.
+- Always verify mast/hook/substructure ratings, braking capacity, accumulator capacity, BOP ratings, and top drive torque with manufacturer data.
+
+License: MIT
+-->
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Rig Capacity Calculator (Hoisting + Hydraulics)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800">
+  <div class="max-w-6xl mx-auto p-6 space-y-6">
+    <header class="space-y-2">
+      <h1 class="text-3xl font-bold">Rig Capacity Calculator</h1>
+      <p class="text-sm text-slate-600">Single‑file web tool for sizing rig capacity (hoisting & hydraulics). Defaults tailored for running 9‑5/8" casing at 1,272 m.
+      </p>
+    </header>
+
+    <!-- Inputs -->
+    <section class="grid md:grid-cols-3 gap-4 bg-white p-4 rounded-2xl shadow">
+      <div>
+        <h2 class="font-semibold mb-2">String / Casing</h2>
+        <label class="block text-sm mb-1">Casing size (in)</label>
+        <input id="casing_od" type="number" step="0.001" class="w-full input" value="9.625">
+
+        <label class="block text-sm mt-3 mb-1">Weight (ppf)</label>
+        <input id="ppf" type="number" step="0.1" class="w-full" value="40">
+
+        <label class="block text-sm mt-3 mb-1">Depth / Length (m)</label>
+        <input id="length_m" type="number" step="0.1" class="w-full" value="1272">
+
+        <label class="block text-sm mt-3 mb-1">Block/Traveling Assembly (lb)</label>
+        <input id="block_wt" type="number" step="1" class="w-full" value="25000">
+
+        <label class="block text-sm mt-3 mb-1">Overpull margin (lb)</label>
+        <input id="overpull" type="number" step="100" class="w-full" value="75000">
+      </div>
+
+      <div>
+        <h2 class="font-semibold mb-2">Mud & Hoist</h2>
+        <label class="block text-sm mb-1">Mud Weight (ppg)</label>
+        <input id="mw" type="number" step="0.01" class="w-full" value="10.0">
+
+        <label class="block text-sm mt-3 mb-1">Hoist speed (ft/min)</label>
+        <input id="hoist_spd" type="number" step="1" class="w-full" value="50">
+
+        <div class="grid grid-cols-3 gap-2 mt-3">
+          <div>
+            <label class="block text-xs mb-1">η block</label>
+            <input id="eta_block" type="number" step="0.01" class="w-full" value="0.90">
+          </div>
+          <div>
+            <label class="block text-xs mb-1">η mech</label>
+            <input id="eta_mech" type="number" step="0.01" class="w-full" value="0.85">
+          </div>
+          <div>
+            <label class="block text-xs mb-1">η trans</label>
+            <input id="eta_trans" type="number" step="0.01" class="w-full" value="0.85">
+          </div>
+        </div>
+
+        <label class="block text-sm mt-3 mb-1">Number of lines</label>
+        <input id="n_lines" type="number" step="1" class="w-full" value="8">
+      </div>
+
+      <div>
+        <h2 class="font-semibold mb-2">Hydraulics</h2>
+        <label class="block text-sm mb-1">Hole size before set (in)</label>
+        <input id="hole_in" type="number" step="0.001" class="w-full" value="12.25">
+
+        <label class="block text-sm mt-3 mb-1">Drill pipe OD (in)</label>
+        <input id="dp_od" type="number" step="0.001" class="w-full" value="5.0">
+
+        <label class="block text-sm mt-3 mb-1">Target AV in annulus (ft/min)</label>
+        <input id="av_target" type="number" step="1" class="w-full" value="110">
+
+        <label class="block text-sm mt-3 mb-1">Standpipe pressure, SPP (psi)</label>
+        <input id="spp" type="number" step="10" class="w-full" value="2000">
+      </div>
+    </section>
+
+    <div class="flex gap-3">
+      <button id="calcBtn" class="px-4 py-2 rounded-2xl bg-blue-600 text-white shadow hover:bg-blue-700">Calculate</button>
+      <button id="resetBtn" class="px-4 py-2 rounded-2xl bg-slate-200 text-slate-800 shadow hover:bg-slate-300">Reset</button>
+    </div>
+
+    <!-- Outputs -->
+    <section id="results" class="grid md:grid-cols-3 gap-4">
+      <div class="bg-white p-4 rounded-2xl shadow">
+        <h3 class="font-semibold mb-2">Hoisting</h3>
+        <div class="space-y-1 text-sm">
+          <div><span class="font-mono">BF</span> (—): <span id="bf">—</span></div>
+          <div>Weight in air (lb): <span id="w_air">—</span></div>
+          <div>Weight in mud (lb): <span id="w_mud">—</span></div>
+          <div>HL₀ base (lb): <span id="hl0">—</span></div>
+          <div>HL design (lb): <span id="hldes">—</span></div>
+          <div>Hook HP (HP): <span id="hookhp">—</span></div>
+          <div>Input HP (HP): <span id="ihp">—</span></div>
+          <div>Line tension @N (lb): <span id="line_t">—</span></div>
+        </div>
+      </div>
+
+      <div class="bg-white p-4 rounded-2xl shadow">
+        <h3 class="font-semibold mb-2">Hydraulics</h3>
+        <div class="space-y-1 text-sm">
+          <div>Annulus area (ft²): <span id="ann_area">—</span></div>
+          <div>Q @AV target (gpm): <span id="q_gpm">—</span></div>
+          <div>HHP = P×Q/1714 (HP): <span id="hhp">—</span></div>
+        </div>
+      </div>
+
+      <div class="bg-white p-4 rounded-2xl shadow">
+        <h3 class="font-semibold mb-2">Quick Guidance</h3>
+        <ul class="list-disc ml-5 text-sm space-y-1">
+          <li>Rig drawworks ≳ <span id="ihp_rec">—</span> HP (IHP) → select ≥750 HP class.</li>
+          <li>Use <span id="lines_rec">—</span> lines if line SWL ≈ 40–60 klbf.</li>
+          <li>Pumps: aim ≥ <span id="pump_rec">—</span> HP per pump for margin.</li>
+          <li>Top drive torque: prefer ≥ 30 klbf‑ft @ ~120 RPM.</li>
+        </ul>
+      </div>
+    </section>
+
+    <footer class="text-xs text-slate-500 flex items-center justify-between pt-2">
+      <div>Engineering aide only. Verify with OEM specs & full T&D.</div>
+      <div class="flex items-center gap-2">
+        <button id="exportBtn" class="px-3 py-1 rounded-xl bg-slate-200 hover:bg-slate-300">Export JSON</button>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const fmt = (x, digits=2) => isFinite(x) ? Number(x).toLocaleString(undefined, {maximumFractionDigits: digits}) : '—';
+
+    function calc() {
+      const casing_od = parseFloat($("casing_od").value);
+      const ppf = parseFloat($("ppf").value);
+      const length_m = parseFloat($("length_m").value);
+      const block_wt = parseFloat($("block_wt").value);
+      const overpull = parseFloat($("overpull").value);
+
+      const mw = parseFloat($("mw").value);
+      const hoist_spd = parseFloat($("hoist_spd").value);
+      const eta_block = parseFloat($("eta_block").value);
+      const eta_mech = parseFloat($("eta_mech").value);
+      const eta_trans = parseFloat($("eta_trans").value);
+      const n_lines = parseInt($("n_lines").value, 10);
+
+      const hole_in = parseFloat($("hole_in").value);
+      const dp_od = parseFloat($("dp_od").value);
+      const av_target = parseFloat($("av_target").value);
+      const spp = parseFloat($("spp").value);
+
+      // Length in ft
+      const length_ft = length_m * 3.28084;
+      const w_air = ppf * length_ft; // lb
+
+      // Buoyancy factor
+      const bf = (65.4 - mw) / 65.4; // unitless
+      const w_mud = w_air * bf;
+
+      const hl0 = w_mud + block_wt;
+      const hl_des = hl0 + overpull;
+
+      const hook_hp = (hl_des * hoist_spd) / 33000.0;
+      const ihp = hook_hp / (eta_block * eta_mech * eta_trans);
+
+      // Line tension approx
+      const line_t = hl_des / (n_lines * eta_block);
+
+      // Hydraulics
+      const ann_in2 = Math.PI/4.0 * (Math.pow(hole_in,2) - Math.pow(dp_od,2));
+      const ann_ft2 = ann_in2 / 144.0;
+      const q_cfm = av_target * ann_ft2; // ft^3/min
+      const q_gpm = q_cfm * 7.48052;
+      const hhp = (spp * q_gpm) / 1714.0;
+
+      // Simple recommendations
+      const ihp_rec = Math.ceil(ihp/50)*50; // round up to neat number
+      // Recommend lines to keep line tension under ~40 klbf (rough guide)
+      const target_line = 40000; // lb
+      const lines_rec = Math.max(6, Math.ceil(hl_des / (target_line * eta_block)));
+      const pump_hp_each = Math.ceil((hhp * 1.3) / 100) * 100; // 30% margin
+
+      // Populate UI
+      $("bf").textContent = fmt(bf,3);
+      $("w_air").textContent = fmt(w_air);
+      $("w_mud").textContent = fmt(w_mud);
+      $("hl0").textContent = fmt(hl0);
+      $("hldes").textContent = fmt(hl_des);
+      $("hookhp").textContent = fmt(hook_hp);
+      $("ihp").textContent = fmt(ihp);
+      $("line_t").textContent = fmt(line_t);
+
+      $("ann_area").textContent = fmt(ann_ft2,3);
+      $("q_gpm").textContent = fmt(q_gpm);
+      $("hhp").textContent = fmt(hhp);
+
+      $("ihp_rec").textContent = fmt(ihp_rec,0);
+      $("lines_rec").textContent = lines_rec;
+      $("pump_rec").textContent = fmt(pump_hp_each,0);
+
+      return {
+        inputs: {
+          casing_od, ppf, length_m, block_wt, overpull, mw, hoist_spd,
+          eta_block, eta_mech, eta_trans, n_lines, hole_in, dp_od, av_target, spp
+        },
+        outputs: { bf, w_air, w_mud, hl0, hl_des, hook_hp, ihp, line_t, ann_ft2, q_gpm, hhp,
+          ihp_rec, lines_rec, pump_hp_each }
+      };
+    }
+
+    $("calcBtn").addEventListener('click', calc);
+    $("resetBtn").addEventListener('click', () => { window.location.reload(); });
+    $("exportBtn").addEventListener('click', () => {
+      const data = calc();
+      const blob = new Blob([JSON.stringify(data, null, 2)], {type: 'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = 'rig_capacity_snapshot.json';
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    // Auto-calc on load with defaults
+    window.addEventListener('DOMContentLoaded', calc);
+  </script>
+
+  <style>
+    input.w-full { @apply px-3 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500/30; }
+  </style>
+</body>
+</html>
